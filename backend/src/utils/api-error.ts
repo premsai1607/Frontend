@@ -1,0 +1,33 @@
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly details?: unknown
+  ) {
+    super(message);
+  }
+
+  static badRequest(message = 'Bad request', details?: unknown) {
+    return new ApiError(400, message, details);
+  }
+
+  static unauthorized(message = 'Unauthorized') {
+    return new ApiError(401, message);
+  }
+
+  static forbidden(message = 'Forbidden') {
+    return new ApiError(403, message);
+  }
+
+  static notFound(message = 'Not found') {
+    return new ApiError(404, message);
+  }
+
+  static conflict(message = 'Conflict') {
+    return new ApiError(409, message);
+  }
+
+  static notImplemented(feature: string) {
+    return new ApiError(501, `${feature} is not implemented yet`);
+  }
+}

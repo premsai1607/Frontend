@@ -1,0 +1,286 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Users ──────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  /// Lowercase, unique handle (e.g. "alex.turner"). Friends find you by this.
+  username     String   @unique
+  email        String   @unique
+  passwordHash  String
+  emailVerified Boolean  @default(true)
+  avatarUrl     String?
+  /// ACTIVE users can sign in. SUSPENDED users are locked out by an admin.
+  status        UserStatus @default(ACTIVE)
+  suspendedReason String?
+  /// Bumped to revoke every token issued before (password change, sign out everywhere, suspension).
+  tokenVersion  Int      @default(0)
+  lastLoginAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  reminders Reminder[]
+
+  sentFriendRequests     FriendRequest[] @relation("RequestSender")
+  receivedFriendRequests FriendRequest[] @relation("RequestReceiver")
+
+  friendshipsA Friendship[] @relation("FriendshipUserA")
+  friendshipsB Friendship[] @relation("FriendshipUserB")
+
+  sharedRemindersSent     SharedReminder[] @relation("SharedSender")
+  sharedRemindersReceived SharedReminder[] @relation("SharedRecipient")
+
+  blocksMade     UserBlock[] @relation("Blocker")
+  blocksReceived UserBlock[] @relation("Blocked")
+
+  reportsMade     UserReport[] @relation("Reporter")
+  reportsReceived UserReport[] @relation("Reported")
+
+  @@index([createdAt])
+  @@index([status])
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+/// One pending password reset per email. The code is stored hashed.
+model PasswordReset {
+  email     String   @id
+  codeHash  String
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  sentAt    DateTime @default(now())
+}
+
+/// A user who blocked another. Blocked people cannot find, add or send reminders to the blocker.
+model UserBlock {
+  blockerId String   @db.Uuid
+  blockedId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  blocker User @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  INAPPROPRIATE
+  IMPERSONATION
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+/// A user report, reviewed by staff in the admin panel.
+model UserReport {
+  id         String       @id @default(uuid()) @db.Uuid
+  reporterId String?      @db.Uuid
+  reportedId String       @db.Uuid
+  reason     ReportReason
+  details    String?
+  status     ReportStatus @default(OPEN)
+  adminNote  String?
+  resolvedAt DateTime?
+  createdAt  DateTime     @default(now())
+
+  reporter User? @relation("Reporter", fields: [reporterId], references: [id], onDelete: SetNull)
+  reported User  @relation("Reported", fields: [reportedId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([reportedId])
+}
+
+/// Holds a signup until the email code is confirmed. Nothing here can sign in.
+model SignupChallenge {
+  email        String   @id
+  name         String
+  username     String
+  passwordHash String
+  codeHash     String
+  expiresAt    DateTime
+  attempts     Int      @default(0)
+  sentAt       DateTime @default(now())
+}
+
+/// Staff account for the web admin panel. Separate from app users.
+model Admin {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  email        String   @unique
+  passwordHash String
+  tokenVersion Int      @default(0)
+  failedLogins Int      @default(0)
+  lockedUntil  DateTime?
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs AdminAuditLog[]
+}
+
+/// Every change an admin makes, for accountability.
+model AdminAuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  adminId    String?  @db.Uuid
+  action     String
+  targetType String?
+  targetId   String?
+  details    Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  admin Admin? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+}
+
+/// Billing plans managed from the admin panel. Not shown in the app yet.
+model SubscriptionPlan {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  slug         String   @unique
+  description  String?
+  priceMonthly Decimal  @db.Decimal(10, 2)
+  priceYearly  Decimal  @db.Decimal(10, 2)
+  currency     String   @default("INR")
+  features     String[]
+  maxReminders Int?
+  isActive     Boolean  @default(true)
+  isPopular    Boolean  @default(false)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+// ─── Connections (Snapchat-style add requests) ──────────────────────
+
+enum FriendRequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
+model FriendRequest {
+  id          String              @id @default(uuid()) @db.Uuid
+  senderId    String              @db.Uuid
+  receiverId  String              @db.Uuid
+  status      FriendRequestStatus @default(PENDING)
+  createdAt   DateTime            @default(now())
+  respondedAt DateTime?
+
+  sender   User @relation("RequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("RequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status])
+}
+
+/// One row per pair of friends. Store with userAId < userBId so each pair exists once.
+model Friendship {
+  userAId   String   @db.Uuid
+  userBId   String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  userA User @relation("FriendshipUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB User @relation("FriendshipUserB", fields: [userBId], references: [id], onDelete: Cascade)
+
+  @@id([userAId, userBId])
+  @@index([userBId])
+}
+
+// ─── Personal reminders ─────────────────────────────────────────────
+
+enum ReminderCategory {
+  Bills
+  Personal
+  Work
+  Health
+  Recharge
+  Shopping
+}
+
+enum Priority {
+  High
+  Medium
+  Low
+}
+
+enum RepeatInterval {
+  none
+  daily
+  weekly
+  monthly
+  yearly
+}
+
+model Reminder {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  title     String
+  dueAt     DateTime
+  category  ReminderCategory
+  priority  Priority         @default(Medium)
+  repeat    RepeatInterval   @default(none)
+  /// Amount in rupees for bill/recharge reminders.
+  amount    Decimal?         @db.Decimal(12, 2)
+  note      String?
+  completed Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, dueAt])
+  @@index([createdAt])
+}
+
+// ─── Reminders sent to friends ──────────────────────────────────────
+
+enum SharedReminderStatus {
+  Sent
+  Accepted
+  Declined
+  Done
+}
+
+model SharedReminder {
+  id            String               @id @default(uuid()) @db.Uuid
+  senderId      String               @db.Uuid
+  recipientId   String               @db.Uuid
+  title         String
+  dueAt         DateTime
+  status        SharedReminderStatus @default(Sent)
+  lastNudgedAt  DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  sender    User @relation("SharedSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient User @relation("SharedRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, createdAt])
+  @@index([recipientId, status])
+}
