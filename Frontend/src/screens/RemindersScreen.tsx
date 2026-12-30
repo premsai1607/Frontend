@@ -511,8 +511,7 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   reminderCardDone: {
-    backgroundColor: 'rgba(248, 250, 252, 0.7)',
-    opacity: 0.65,
+    backgroundColor: COLORS.surfaceSubtle,
   },
   checkboxCircle: {
     width: 24,

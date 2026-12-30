@@ -1372,8 +1372,7 @@ const styles = StyleSheet.create({
     ...SHADOWS.card,
   },
   reminderCardDone: {
-    backgroundColor: 'rgba(248, 250, 252, 0.7)',
-    opacity: 0.7,
+    backgroundColor: COLORS.surfaceSubtle,
   },
   checkboxCircle: {
     width: 24,

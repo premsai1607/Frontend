@@ -660,7 +660,7 @@ const styles = StyleSheet.create({
   },
   cardTaskTitleDone: {
     textDecorationLine: "line-through",
-    color: COLORS.faint,
+    color: COLORS.muted,
   },
   dueTimeRow: {
     flexDirection: "row",
